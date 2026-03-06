@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#03050a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>DACARI CONTROL</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/5.3.4/mqtt.min.js"></script>
+<style>
+:root {
+  --bg:  #03050a;
+  --s1:  #060d16;
+  --s2:  #081420;
+  --bd:  rgba(0,229,255,0.1);
+  --t:   #b8d4e0;
+  --dim: rgba(184,212,224,0.35);
+  --c1:  #00e5ff; /* CASA - cyan */
+  --c2:  #00e676; /* TALLER - green */
+  --c3:  #e040fb; /* EMPRESA - purple */
+  --r:   #ff1744;
+  --a:   #ffab00;
+}
+
+* { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+
+html, body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--t);
+  font-family: 'Courier New', monospace;
+  overflow: hidden;
+}
+
+body::before {
+  content:''; position:fixed; inset:0;
+  background: repeating-linear-gradient(0deg,
+    transparent, transparent 3px,
+    rgba(0,229,255,0.008) 3px, rgba(0,229,255,0.008) 4px);
+  pointer-events:none; z-index:999;
+}
+
+/* ── APP ── */
+.app {
+  position: relative; z-index:1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 12px 16px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* ── HEADER ── */
+.hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--bd);
+  flex-shrink: 0;
+  margin-bottom: 12px;
+}
+.logo {
+  font-size: clamp(14px,4vw,22px);
+  font-weight: 900;
+  letter-spacing: 4px;
+  color: var(--c1);
+  text-shadow: 0 0 20px var(--c1);
+}
+.logo em { color: var(--c3); font-style:normal; }
+
+.hdr-right { display: flex; gap: 8px; align-items: center; }
+
+/* ── CLOCK ── */
+.clk {
+  font-size: clamp(10px,2.5vw,16px);
+  font-weight: 700;
+  color: var(--c1);
+  letter-spacing: 3px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 10px var(--c1);
+  min-width: 80px;
+  text-align: center;
+}
+
+/* ── PANELS GRID ── */
+.panels {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  flex: 1;
+}
+
+/* ── DEVICE PANEL ── */
+.device {
+  background: var(--s1);
+  border: 1px solid var(--bd);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+.device::before {
+  content:'';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+}
+.device.d0::before { background: var(--c1); box-shadow: 0 0 10px var(--c1); }
+.device.d1::before { background: var(--c2); box-shadow: 0 0 10px var(--c2); }
+.device.d2::before { background: var(--c3); box-shadow: 0 0 10px var(--c3); }
+
+.dev-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--bd);
+}
+.dev-name {
+  font-size: clamp(10px,2vw,14px);
+  font-weight: 900;
+  letter-spacing: 3px;
+}
+.d0 .dev-name { color: var(--c1); text-shadow: 0 0 10px var(--c1); }
+.d1 .dev-name { color: var(--c2); text-shadow: 0 0 10px var(--c2); }
+.d2 .dev-name { color: var(--c3); text-shadow: 0 0 10px var(--c3); }
+
+.dev-badge {
+  display: flex; align-items: center; gap: 5px;
+  font-size: 8px; letter-spacing: 2px;
+  padding: 3px 8px;
+  border: 1px solid var(--bd);
+  background: var(--s2);
+  transition: all 0.3s;
+}
+.dev-badge.online  { border-color: rgba(0,230,118,0.4); color: var(--c2); }
+.dev-badge.offline { border-color: rgba(255,23,68,0.4);  color: var(--r); }
+.dev-badge.connecting { border-color: rgba(255,171,0,0.4); color: var(--a); }
+
+.dev-led {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--dim); flex-shrink:0;
+  transition: all 0.3s;
+}
+.online .dev-led    { background: var(--c2); box-shadow: 0 0 8px var(--c2); animation: pulse 2s infinite; }
+.offline .dev-led   { background: var(--r);  box-shadow: 0 0 8px var(--r); }
+.connecting .dev-led { background: var(--a); box-shadow: 0 0 8px var(--a); animation: blink 0.6s infinite; }
+@keyframes pulse { 50%{ box-shadow: 0 0 14px var(--c2); } }
+@keyframes blink { 50%{ opacity:0.2; } }
+
+/* ── ZONE GRID ── */
+.zgrid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  padding: 10px;
+  flex: 1;
+}
+
+/* ── ZONE CARD ── */
+.zcard {
+  background: var(--s2);
+  border: 1px solid rgba(255,255,255,0.04);
+  cursor: pointer;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.2s;
+  position: relative;
+  overflow: hidden;
+  -webkit-user-select: none; user-select: none;
+}
+.zcard:active { transform: scale(0.95); }
+
+.zcard.on.d0 { border-color: rgba(0,229,255,0.4); background: rgba(0,229,255,0.05); box-shadow: 0 0 15px rgba(0,229,255,0.07); }
+.zcard.on.d1 { border-color: rgba(0,230,118,0.4); background: rgba(0,230,118,0.05); box-shadow: 0 0 15px rgba(0,230,118,0.07); }
+.zcard.on.d2 { border-color: rgba(224,64,251,0.4); background: rgba(224,64,251,0.05); box-shadow: 0 0 15px rgba(224,64,251,0.07); }
+
+.z-ico { font-size: clamp(16px,3vw,22px); filter: grayscale(1) opacity(0.3); transition: all 0.3s; }
+.zcard.on .z-ico { filter: grayscale(0) opacity(1); }
+
+.z-name { font-size: clamp(7px,1.2vw,10px); letter-spacing: 1px; color: var(--dim); text-transform: uppercase; transition: all 0.3s; text-align: center; }
+.zcard.on.d0 .z-name { color: var(--c1); }
+.zcard.on.d1 .z-name { color: var(--c2); }
+.zcard.on.d2 .z-name { color: var(--c3); }
+
+.z-dot { width: 5px; height: 5px; border-radius: 50%; background: rgba(255,255,255,0.1); transition: all 0.3s; }
+.zcard.on.d0 .z-dot { background: var(--c1); box-shadow: 0 0 6px var(--c1); }
+.zcard.on.d1 .z-dot { background: var(--c2); box-shadow: 0 0 6px var(--c2); }
+.zcard.on.d2 .z-dot { background: var(--c3); box-shadow: 0 0 6px var(--c3); }
+
+/* ── DEV FOOTER ── */
+.dev-footer {
+  padding: 6px 14px;
+  border-top: 1px solid var(--bd);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 8px;
+  letter-spacing: 2px;
+  color: var(--dim);
+  flex-shrink: 0;
+}
+.dev-lat { color: var(--c2); }
+
+/* ── LOG ── */
+.log-section {
+  margin-top: 12px;
+  flex-shrink: 0;
+  background: var(--s1);
+  border: 1px solid var(--bd);
+  padding: 8px 12px;
+  height: 80px;
+  overflow-y: auto;
+  font-size: 9px;
+  color: rgba(0,229,255,0.35);
+  line-height: 1.8;
+}
+.log-section::-webkit-scrollbar { width: 2px; }
+.log-section::-webkit-scrollbar-thumb { background: rgba(0,229,255,0.2); }
+
+/* ── BUTTONS ── */
+.icon-btn {
+  background: none; border: 1px solid var(--bd);
+  color: var(--dim); cursor: pointer;
+  padding: 5px 9px; font-family: 'Courier New', monospace;
+  font-size: 11px; transition: all 0.2s;
+}
+.icon-btn:hover { border-color: var(--c1); color: var(--c1); }
+
+/* ── PIN OVERLAY ── */
+.pin-overlay {
+  display: flex; position: fixed; inset: 0;
+  background: var(--bg); z-index: 900;
+  align-items: center; justify-content: center;
+  flex-direction: column; gap: 20px;
+}
+.pin-overlay.hidden { display: none; }
+.pin-logo { font-size: clamp(18px,5vw,28px); font-weight: 900; letter-spacing: 4px; color: var(--c1); text-shadow: 0 0 20px var(--c1); text-align: center; }
+.pin-logo em { color: var(--c3); font-style: normal; }
+.pin-sub { font-size: 10px; letter-spacing: 4px; color: var(--dim); }
+.pin-dots { display: flex; gap: 14px; }
+.pin-dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0,229,255,0.3); background: transparent; transition: all 0.2s; }
+.pin-dot.filled { background: var(--c1); box-shadow: 0 0 8px var(--c1); border-color: var(--c1); }
+.pin-dot.error  { background: var(--r);  box-shadow: 0 0 8px var(--r);  border-color: var(--r); animation: shake 0.4s; }
+@keyframes shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-5px)} 40%{transform:translateX(5px)} 60%{transform:translateX(-3px)} 80%{transform:translateX(3px)} }
+.pin-err { font-size: 9px; letter-spacing: 2px; color: var(--r); height: 14px; }
+.pin-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 10px; width: min(260px,80vw); }
+.pin-key { background: var(--s1); border: 1px solid rgba(0,229,255,0.1); color: var(--t); font-family:'Courier New',monospace; font-size: 18px; font-weight: 700; padding: 16px; cursor: pointer; transition: all 0.15s; text-align: center; }
+.pin-key:active { background: rgba(0,229,255,0.1); border-color: var(--c1); transform: scale(0.95); }
+.pin-key.del { font-size: 13px; color: var(--dim); }
+.pin-key.zero { grid-column: 2; }
+
+/* ── RESPONSIVE ── */
+@media (max-width: 768px) {
+  .panels { grid-template-columns: 1fr; gap: 10px; }
+  .zgrid  { grid-template-columns: repeat(4,1fr); }
+}
+@media (max-width: 480px) {
+  .zgrid { grid-template-columns: repeat(2,1fr); }
+}
+</style>
+</head>
+<body>
+
+<!-- PIN LOCK -->
+<div class="pin-overlay" id="pinOverlay">
+  <div class="pin-logo">DACARI <em>CONTROL</em></div>
+  <div class="pin-sub">// INGRESA TU PIN</div>
+  <div class="pin-dots">
+    <div class="pin-dot" id="pd0"></div>
+    <div class="pin-dot" id="pd1"></div>
+    <div class="pin-dot" id="pd2"></div>
+    <div class="pin-dot" id="pd3"></div>
+  </div>
+  <div class="pin-err" id="pinErr"></div>
+  <div class="pin-grid">
+    <div class="pin-key" onclick="pinPress('1')">1</div>
+    <div class="pin-key" onclick="pinPress('2')">2</div>
+    <div class="pin-key" onclick="pinPress('3')">3</div>
+    <div class="pin-key" onclick="pinPress('4')">4</div>
+    <div class="pin-key" onclick="pinPress('5')">5</div>
+    <div class="pin-key" onclick="pinPress('6')">6</div>
+    <div class="pin-key" onclick="pinPress('7')">7</div>
+    <div class="pin-key" onclick="pinPress('8')">8</div>
+    <div class="pin-key" onclick="pinPress('9')">9</div>
+    <div class="pin-key zero" onclick="pinPress('0')">0</div>
+    <div class="pin-key del" onclick="pinDel()">⌫</div>
+  </div>
+</div>
+
+<div class="app">
+
+  <!-- HEADER -->
+  <div class="hdr">
+    <div class="logo">DACARI <em>CONTROL</em></div>
+    <div class="hdr-right">
+      <div class="clk" id="clk">00:00:00</div>
+      <button class="icon-btn" onclick="toggleTheme()">☀️</button>
+    </div>
+  </div>
+
+  <!-- 3 DEVICE PANELS -->
+  <div class="panels" id="panels"></div>
+
+  <!-- LOG -->
+  <div class="log-section" id="logbox"></div>
+
+</div>
+
+<script>
+// ════════════════════════════════════════════════════════════════
+// CONFIG
+// ════════════════════════════════════════════════════════════════
+const PIN_CORRECT = '0527';
+
+const DEVICES = [
+  {
+    id:     'casa',
+    name:   'CASA',
+    color:  'var(--c1)',
+    client_id: 'dacari-web-casa',
+    topic_cmd:   'dacari/casa/cmd',
+    topic_state: 'dacari/casa/state',
+    topic_ping:  'dacari/casa/ping',
+    topic_pong:  'dacari/casa/pong',
+    zones: ['RELE 1','RELE 2','RELE 3','RELE 4','LIBRE 1','LIBRE 2','LED'],
+    icons: ['💡','💡','💡','💡','🔌','🔌','⬡']
+  },
+  {
+    id:     'taller',
+    name:   'TALLER',
+    color:  'var(--c2)',
+    client_id: 'dacari-web-taller',
+    topic_cmd:   'dacari/taller/cmd',
+    topic_state: 'dacari/taller/state',
+    topic_ping:  'dacari/taller/ping',
+    topic_pong:  'dacari/taller/pong',
+    zones: ['RELE 1','RELE 2','RELE 3','RELE 4','LIBRE 1','LIBRE 2','LED'],
+    icons: ['💡','💡','💡','💡','🔌','🔌','⬡']
+  },
+  {
+    id:     'empresa',
+    name:   'EMPRESA',
+    color:  'var(--c3)',
+    client_id: 'dacari-web-empresa',
+    topic_cmd:   'dacari/empresa/cmd',
+    topic_state: 'dacari/empresa/state',
+    topic_ping:  'dacari/empresa/ping',
+    topic_pong:  'dacari/empresa/pong',
+    zones: ['RELE 1','RELE 2','RELE 3','RELE 4','LIBRE 1','LIBRE 2','LED'],
+    icons: ['💡','💡','💡','💡','🔌','🔌','⬡']
+  }
+];
+
+const BROKER_HOST = 'broker.hivemq.com';
+
+// ════════════════════════════════════════════════════════════════
+// STATE
+// ════════════════════════════════════════════════════════════════
+const clients  = {};
+const states   = { casa: new Array(7).fill(false), taller: new Array(7).fill(false), empresa: new Array(7).fill(false) };
+const latency  = { casa: '--', taller: '--', empresa: '--' };
+const pingTs   = { casa: 0, taller: 0, empresa: 0 };
+let   logLines = [];
+let   msgCount = 0;
+
+// ════════════════════════════════════════════════════════════════
+// PIN
+// ════════════════════════════════════════════════════════════════
+let pinInput = '';
+
+if (sessionStorage.getItem('dacari_unlocked') === '1') {
+  document.getElementById('pinOverlay').classList.add('hidden');
+}
+
+function pinPress(n) {
+  if (pinInput.length >= 4) return;
+  if (navigator.vibrate) navigator.vibrate(15);
+  pinInput += n;
+  updateDots();
+  if (pinInput.length === 4) setTimeout(checkPin, 150);
+}
+
+function pinDel() {
+  pinInput = pinInput.slice(0,-1);
+  updateDots();
+  document.getElementById('pinErr').textContent = '';
+}
+
+function updateDots() {
+  for (let i = 0; i < 4; i++) {
+    const d = document.getElementById('pd'+i);
+    d.classList.remove('filled','error');
+    if (i < pinInput.length) d.classList.add('filled');
+  }
+}
+
+function checkPin() {
+  if (pinInput === PIN_CORRECT) {
+    if (navigator.vibrate) navigator.vibrate([30,10,30]);
+    for (let i = 0; i < 4; i++) {
+      const d = document.getElementById('pd'+i);
+      d.style.background = 'var(--c2)';
+      d.style.boxShadow  = '0 0 8px var(--c2)';
+    }
+    setTimeout(() => {
+      document.getElementById('pinOverlay').classList.add('hidden');
+      sessionStorage.setItem('dacari_unlocked','1');
+    }, 350);
+  } else {
+    if (navigator.vibrate) navigator.vibrate([80,40,80]);
+    for (let i = 0; i < 4; i++) document.getElementById('pd'+i).classList.add('error');
+    document.getElementById('pinErr').textContent = 'PIN INCORRECTO';
+    setTimeout(() => { pinInput=''; updateDots(); document.getElementById('pinErr').textContent=''; }, 900);
+  }
+}
+
+// ════════════════════════════════════════════════════════════════
+// BUILD UI
+// ════════════════════════════════════════════════════════════════
+const panelsEl = document.getElementById('panels');
+
+DEVICES.forEach((dev, di) => {
+  const panel = document.createElement('div');
+  panel.className = `device d${di}`;
+  panel.innerHTML = `
+    <div class="dev-hdr">
+      <div class="dev-name">${dev.name}</div>
+      <div class="dev-badge offline" id="badge-${dev.id}">
+        <div class="dev-led"></div>
+        <span id="badge-txt-${dev.id}">OFFLINE</span>
+      </div>
+    </div>
+    <div class="zgrid" id="zgrid-${dev.id}"></div>
+    <div class="dev-footer">
+      <span>MSG: <span id="msg-${dev.id}">0</span></span>
+      <span class="dev-lat" id="lat-${dev.id}">-- ms</span>
+    </div>
+  `;
+  panelsEl.appendChild(panel);
+
+  // Build zone cards
+  const zgrid = document.getElementById(`zgrid-${dev.id}`);
+  dev.zones.forEach((zone, zi) => {
+    const card = document.createElement('div');
+    card.className = `zcard d${di}`;
+    card.id = `z-${dev.id}-${zi}`;
+    card.innerHTML = `
+      <div class="z-dot"></div>
+      <div class="z-ico">${dev.icons[zi]}</div>
+      <div class="z-name">${zone}</div>
+    `;
+    card.addEventListener('click', () => toggleZone(dev, zi));
+    zgrid.appendChild(card);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════
+// MQTT
+// ════════════════════════════════════════════════════════════════
+function connectDevice(dev) {
+  const isSecure = location.protocol === 'https:';
+  const url = isSecure ? `wss://${BROKER_HOST}:8884/mqtt` : `ws://${BROKER_HOST}:8000/mqtt`;
+
+  setStatus(dev.id, 'connecting', 'CONECTANDO');
+  addLog(`[${dev.name}] Conectando...`);
+
+  const c = mqtt.connect(url, {
+    clientId: dev.client_id + '-' + Math.random().toString(16).substr(2,6),
+    clean: true,
+    reconnectPeriod: 5000,
+    connectTimeout: 12000
+  });
+
+  clients[dev.id] = c;
+
+  c.on('connect', () => {
+    setStatus(dev.id, 'online', 'ONLINE');
+    addLog(`[${dev.name}] Conectado ✓`);
+    c.subscribe(dev.topic_state);
+    c.subscribe(dev.topic_pong);
+    sendPing(dev);
+  });
+
+  c.on('message', (topic, payload) => {
+    msgCount++;
+    document.getElementById(`msg-${dev.id}`).textContent = msgCount;
+    const data = payload.toString();
+
+    if (topic === dev.topic_state) {
+      try {
+        const obj = JSON.parse(data);
+        obj.zones.forEach((v, i) => states[dev.id][i] = v === 1);
+        renderState(dev);
+      } catch(e) {}
+    }
+
+    if (topic === dev.topic_pong) {
+      const ms = Date.now() - pingTs[dev.id];
+      latency[dev.id] = ms;
+      document.getElementById(`lat-${dev.id}`).textContent = ms + ' ms';
+    }
+  });
+
+  c.on('error',     () => setStatus(dev.id, 'offline', 'ERROR'));
+  c.on('close',     () => { setStatus(dev.id, 'offline', 'OFFLINE'); addLog(`[${dev.name}] Desconectado`); });
+  c.on('reconnect', () => setStatus(dev.id, 'connecting', 'RECONECTANDO'));
+}
+
+function toggleZone(dev, zi) {
+  const c = clients[dev.id];
+  if (!c || !c.connected) { addLog(`[${dev.name}] Sin conexión`); return; }
+  if (navigator.vibrate) navigator.vibrate(30);
+  c.publish(dev.topic_cmd, JSON.stringify({ zone: zi, action: 'toggle' }));
+  addLog(`[${dev.name}] TOGGLE ${dev.zones[zi]}`);
+}
+
+function sendPing(dev) {
+  const c = clients[dev.id];
+  if (!c || !c.connected) return;
+  pingTs[dev.id] = Date.now();
+  c.publish(dev.topic_ping, 'ping');
+}
+
+function renderState(dev) {
+  states[dev.id].forEach((on, i) => {
+    const card = document.getElementById(`z-${dev.id}-${i}`);
+    if (!card) return;
+    on ? card.classList.add('on') : card.classList.remove('on');
+  });
+}
+
+function setStatus(id, cls, txt) {
+  const b = document.getElementById(`badge-${id}`);
+  b.className = `dev-badge ${cls}`;
+  document.getElementById(`badge-txt-${id}`).textContent = txt;
+}
+
+// ════════════════════════════════════════════════════════════════
+// LOG
+// ════════════════════════════════════════════════════════════════
+function addLog(msg) {
+  const ts = new Date().toTimeString().substr(0,8);
+  logLines.unshift(`[${ts}] ${msg}`);
+  if (logLines.length > 30) logLines.pop();
+  document.getElementById('logbox').innerHTML =
+    logLines.map((l,i) => `<div style="opacity:${Math.max(1-i*0.05,0.2)}">> ${l}</div>`).join('');
+}
+
+// ════════════════════════════════════════════════════════════════
+// CLOCK
+// ════════════════════════════════════════════════════════════════
+function tick() {
+  const n = new Date();
+  document.getElementById('clk').textContent =
+    String(n.getHours()).padStart(2,'0') + ':' +
+    String(n.getMinutes()).padStart(2,'0') + ':' +
+    String(n.getSeconds()).padStart(2,'0');
+}
+
+// ════════════════════════════════════════════════════════════════
+// THEME
+// ════════════════════════════════════════════════════════════════
+function toggleTheme() {
+  document.body.classList.toggle('light');
+}
+
+// ════════════════════════════════════════════════════════════════
+// PING INTERVAL
+// ════════════════════════════════════════════════════════════════
+setInterval(() => DEVICES.forEach(dev => sendPing(dev)), 15000);
+setInterval(tick, 1000);
+tick();
+
+// ════════════════════════════════════════════════════════════════
+// INIT
+// ════════════════════════════════════════════════════════════════
+addLog('DACARI CONTROL v1.0 BOOT');
+DEVICES.forEach(dev => connectDevice(dev));
+</script>
+</body>
+</html>
